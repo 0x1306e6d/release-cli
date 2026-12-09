@@ -165,16 +165,53 @@ func TestLatestSemverTagWithFormat(t *testing.T) {
 	}
 }
 
-func TestPushWithOptionsUsesConfiguredRemote(t *testing.T) {
+func TestPushWithOptionsRemoteWithoutAtomicSupport(t *testing.T) {
 	dir := initTestRepo(t)
 	bare := t.TempDir()
 	mustRun(t, bare, "init", "--bare")
+	mustRun(t, bare, "config", "receive.advertiseAtomic", "false")
 	mustRun(t, dir, "remote", "add", "release", bare)
 	if err := PushWithOptions(dir, "release", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run(bare, "show-ref", "--verify", "refs/heads/main"); err != nil {
 		t.Fatalf("configured remote did not receive branch: %v", err)
+	}
+	mustRun(t, dir, "tag", "v1.0.0")
+	if err := PushWithOptions(dir, "release", nil, "v1.0.0"); err == nil {
+		t.Fatal("expected tagged push to fail on remote without atomic support")
+	}
+}
+
+func TestPushWithOptionsRejectsReleaseWhenOneTagIsRejected(t *testing.T) {
+	dir := initTestRepo(t)
+	bare := t.TempDir()
+	mustRun(t, bare, "init", "--bare")
+	mustRun(t, dir, "remote", "add", "origin", bare)
+	mustRun(t, dir, "push", "origin", "HEAD")
+	before, err := run(bare, "show-ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mustRun(t, dir, "commit", "--allow-empty", "-m", "release")
+	mustRun(t, dir, "tag", "cli/v1.0.0")
+	mustRun(t, dir, "tag", "lib/v1.0.0")
+	hooks := t.TempDir()
+	mustRun(t, bare, "config", "core.hooksPath", hooks)
+	if err := os.WriteFile(filepath.Join(hooks, "update"), []byte("#!/bin/sh\n[ \"$1\" != refs/tags/lib/v1.0.0 ]\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := PushWithOptions(dir, "origin", nil, "cli/v1.0.0", "lib/v1.0.0"); err == nil {
+		t.Fatal("expected push to fail when the remote rejects a tag")
+	}
+
+	after, err := run(bare, "show-ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Errorf("remote refs changed after rejected push:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }
 
