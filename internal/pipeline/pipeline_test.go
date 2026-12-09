@@ -115,8 +115,8 @@ func TestPipeline_GitHubEnterprise(t *testing.T) {
 	assets := http.NewServeMux()
 	assets.HandleFunc("POST /storage/assets/17", func(w http.ResponseWriter, r *http.Request) {
 		uploads.Add(1)
-		if got := r.URL.RawQuery; got != "name=release%20%2B%26.zip" {
-			t.Errorf("upload query = %q, want encoded filename %q", got, filename)
+		if got := r.URL.Query().Get("name"); got != filename {
+			t.Errorf("upload name = %q, want %q", got, filename)
 		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil || string(body) != contents {

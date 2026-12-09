@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: GitHub Releases as default publish target
-The system SHALL support publishing to GitHub Releases as the default publish target for projects hosted on GitHub. The pipeline SHALL construct a `GitHubPublisher` from configuration and environment, derive the repository owner and name from the git remote URL, and call `Publish()` during the publish step.
+The system SHALL support publishing to GitHub Releases as the default publish target for projects hosted on GitHub. During the publish step, the pipeline SHALL derive the repository owner and name from the git remote URL and create the release with the configured GitHub client.
 
 #### Scenario: Publish GitHub Release
 - **WHEN** `publish.github.enabled: true` is configured (the default)
