@@ -23,16 +23,9 @@ type Client struct {
 	Token   string
 	Owner   string
 	Repo    string
-	BaseURL string // override for testing; defaults to "https://api.github.com"
+	BaseURL string // overrides GITHUB_API_URL when set
 
 	HTTPClient *http.Client
-}
-
-func (c *Client) baseURL() string {
-	if c.BaseURL != "" {
-		return c.BaseURL
-	}
-	return "https://api.github.com"
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -44,7 +37,10 @@ func (c *Client) httpClient() *http.Client {
 
 // LookupCommitPRs returns PR and linked issue references for a single commit SHA.
 func (c *Client) LookupCommitPRs(sha string) ([]string, error) {
-	url := fmt.Sprintf("%s/repos/%s/%s/commits/%s/pulls", c.baseURL(), c.Owner, c.Repo, sha)
+	url, err := APIURL(c.BaseURL, "repos", c.Owner, c.Repo, "commits", sha, "pulls")
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err

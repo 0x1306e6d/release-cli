@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/0x1306e6d/release-cli/internal/github"
 )
 
 // GitHubPublisher creates GitHub Releases.
@@ -24,7 +27,7 @@ type GitHubPublisher struct {
 func (g *GitHubPublisher) Name() string { return "github" }
 
 func (g *GitHubPublisher) Publish(info ReleaseInfo) error {
-	releaseID, err := g.createRelease(info)
+	uploadURL, err := g.createRelease(info)
 	if err != nil {
 		return err
 	}
@@ -36,7 +39,7 @@ func (g *GitHubPublisher) Publish(info ReleaseInfo) error {
 			return fmt.Errorf("globbing artifact pattern %q: %w", pattern, err)
 		}
 		for _, match := range matches {
-			if err := g.uploadAsset(releaseID, match); err != nil {
+			if err := g.uploadAsset(uploadURL, match); err != nil {
 				return fmt.Errorf("uploading %s: %w", filepath.Base(match), err)
 			}
 		}
@@ -53,11 +56,10 @@ type ghCreateReleaseReq struct {
 }
 
 type ghCreateReleaseResp struct {
-	ID       int    `json:"id"`
 	UploadURL string `json:"upload_url"`
 }
 
-func (g *GitHubPublisher) createRelease(info ReleaseInfo) (int, error) {
+func (g *GitHubPublisher) createRelease(info ReleaseInfo) (string, error) {
 	payload := ghCreateReleaseReq{
 		TagName: info.TagName,
 		Name:    info.Version,
@@ -67,13 +69,16 @@ func (g *GitHubPublisher) createRelease(info ReleaseInfo) (int, error) {
 
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", g.Owner, g.Repo)
+	url, err := github.APIURL("", "repos", g.Owner, g.Repo, "releases")
+	if err != nil {
+		return "", err
+	}
 	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+g.Token)
 	req.Header.Set("Content-Type", "application/json")
@@ -81,23 +86,34 @@ func (g *GitHubPublisher) createRelease(info ReleaseInfo) (int, error) {
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("creating GitHub release: %w", err)
+		return "", fmt.Errorf("creating GitHub release: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusCreated {
 		respBody, _ := io.ReadAll(resp.Body)
-		return 0, fmt.Errorf("GitHub release creation failed (%d): %s", resp.StatusCode, string(respBody))
+		return "", fmt.Errorf("GitHub release creation failed (%d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var result ghCreateReleaseResp
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return 0, err
+		return "", err
 	}
-	return result.ID, nil
+	return result.UploadURL, nil
 }
 
-func (g *GitHubPublisher) uploadAsset(releaseID int, filePath string) error {
+func (g *GitHubPublisher) uploadAsset(uploadURL, filePath string) error {
+	base, ok := strings.CutSuffix(uploadURL, "{?name,label}")
+	if !ok || base == "" || strings.ContainsAny(base, "{}") {
+		return fmt.Errorf("invalid release upload_url")
+	}
+	endpoint, err := github.APIURL(base)
+	if err != nil {
+		return fmt.Errorf("invalid release upload_url: %w", err)
+	}
+	name := filepath.Base(filePath)
+	endpoint += "?name=" + strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
+
 	file, err := os.Open(filePath)
 	if err != nil {
 		return err
@@ -109,11 +125,7 @@ func (g *GitHubPublisher) uploadAsset(releaseID int, filePath string) error {
 		return err
 	}
 
-	name := filepath.Base(filePath)
-	url := fmt.Sprintf("https://uploads.github.com/repos/%s/%s/releases/%d/assets?name=%s",
-		g.Owner, g.Repo, releaseID, name)
-
-	req, err := http.NewRequest("POST", url, file)
+	req, err := http.NewRequest("POST", endpoint, file)
 	if err != nil {
 		return err
 	}
