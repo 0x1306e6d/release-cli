@@ -436,6 +436,7 @@ A non-zero exit code from any hook aborts the release.
 
 ## Environment Variables
 
-| Variable       | Description                            |
-| -------------- | -------------------------------------- |
+| Variable | Description |
+| -------- | ----------- |
 | `GITHUB_TOKEN` | Required for GitHub Release publishing |
+| `GITHUB_API_URL` | API base URL for PR lookups and release creation. Defaults to `https://api.github.com`. For GitHub Enterprise Server, use `https://HOSTNAME/api/v3`. |

@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -11,9 +10,7 @@ import (
 	"github.com/0x1306e6d/release-cli/internal/config"
 	"github.com/0x1306e6d/release-cli/internal/detector"
 	"github.com/0x1306e6d/release-cli/internal/git"
-	gh "github.com/0x1306e6d/release-cli/internal/github"
 	"github.com/0x1306e6d/release-cli/internal/propagate"
-	"github.com/0x1306e6d/release-cli/internal/publish"
 	"github.com/0x1306e6d/release-cli/internal/version"
 )
 
@@ -460,75 +457,6 @@ func uniqueFiles(files []string) []string {
 		}
 	}
 	return out
-}
-
-func runGitHubPublish(dir string, cfg *config.Config, tag, ver, changelogBody string) error {
-	if cfg.Publish.GitHub.Enabled != nil && !*cfg.Publish.GitHub.Enabled {
-		return nil
-	}
-
-	token := os.Getenv("GITHUB_TOKEN")
-	if token == "" {
-		report("⚠ GITHUB_TOKEN not set, skipping GitHub Release")
-		return nil
-	}
-
-	owner, repo, err := git.RemoteOwnerRepo(dir)
-	if err != nil {
-		report("⚠ Cannot determine repository owner/name, skipping GitHub Release: %v", err)
-		return nil
-	}
-
-	pub := &publish.GitHubPublisher{
-		Token:     token,
-		Owner:     owner,
-		Repo:      repo,
-		Draft:     cfg.Publish.GitHub.Draft,
-		Artifacts: cfg.Publish.GitHub.Artifacts,
-		Dir:       dir,
-	}
-
-	if err := pub.Publish(publish.ReleaseInfo{
-		TagName:       tag,
-		Version:       ver,
-		ChangelogBody: changelogBody,
-		Project:       cfg.Project,
-	}); err != nil {
-		return fmt.Errorf("publishing GitHub release: %w", err)
-	}
-
-	report("✓ Published GitHub Release")
-	return nil
-}
-
-// resolveReferences resolves PR/issue references for each commit.
-// Tries the GitHub API first (authoritative PR associations + linked issues).
-// Falls back to regex extraction from commit text when the API is unavailable.
-func resolveReferences(dir string, parsed []commits.ParsedCommit) map[string][]string {
-	token := os.Getenv("GITHUB_TOKEN")
-	if token != "" {
-		owner, repo, err := git.RemoteOwnerRepo(dir)
-		if err != nil {
-			report("⚠ Cannot determine repository owner/name, falling back to regex references: %v", err)
-		} else {
-			client := &gh.Client{Token: token, Owner: owner, Repo: repo}
-			shas := make([]string, len(parsed))
-			for i, p := range parsed {
-				shas[i] = p.Hash
-			}
-			return client.ResolveCommitPRs(shas)
-		}
-	}
-
-	// Fallback: regex extraction from commit messages.
-	refs := make(map[string][]string)
-	for _, p := range parsed {
-		extracted := changelog.ExtractReferences(p.Subject, p.Body)
-		if len(extracted) > 0 {
-			refs[p.Hash] = extracted
-		}
-	}
-	return refs
 }
 
 func report(format string, args ...any) {

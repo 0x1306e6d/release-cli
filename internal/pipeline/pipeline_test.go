@@ -1,10 +1,15 @@
 package pipeline
 
 import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/0x1306e6d/release-cli/internal/config"
@@ -88,6 +93,83 @@ func TestPipeline_FullRelease_Node(t *testing.T) {
 	changelog, _ := os.ReadFile(filepath.Join(dir, "CHANGELOG.md"))
 	if !strings.Contains(string(changelog), "1.1.0") {
 		t.Errorf("CHANGELOG.md not created: %s", changelog)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPipeline_GitHubEnterprise(t *testing.T) {
+	const filename = "release +&.zip"
+	const contents = "release asset"
+	dir := initTestRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, filename), []byte(contents), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "add", filename)
+	mustGit(t, dir, "commit", "-m", "Package the release")
+	sha := strings.TrimSpace(gitOutput(t, dir, "rev-parse", "HEAD"))
+
+	var uploads atomic.Int32
+	assets := http.NewServeMux()
+	assets.HandleFunc("POST /storage/assets/17", func(w http.ResponseWriter, r *http.Request) {
+		uploads.Add(1)
+		if got := r.URL.Query().Get("name"); got != filename {
+			t.Errorf("upload name = %q, want %q", got, filename)
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != contents {
+			t.Errorf("uploaded body = %q, err = %v", body, err)
+		}
+		w.WriteHeader(http.StatusCreated)
+	})
+	uploadServer := httptest.NewServer(assets)
+	defer uploadServer.Close()
+
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v3/repos/owner/repo/commits/"+sha+"/pulls", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `[{"number":42}]`)
+	})
+	api.HandleFunc("POST /api/v3/repos/owner/repo/releases", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprintf(w, `{"upload_url":%q}`, uploadServer.URL+"/storage/assets/17{?name,label}")
+	})
+	apiServer := httptest.NewServer(api)
+	defer apiServer.Close()
+
+	prev := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != apiServer.Listener.Addr().String() && r.URL.Host != uploadServer.Listener.Addr().String() {
+			err := fmt.Errorf("unexpected request to %s", r.URL.Host)
+			t.Error(err)
+			return nil, err
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("missing test token on %s", r.URL.Path)
+		}
+		return apiServer.Client().Transport.RoundTrip(r)
+	})
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	t.Setenv("GITHUB_TOKEN", "test-token")
+	t.Setenv("GITHUB_API_URL", apiServer.URL+"/api/v3/")
+	mustGit(t, dir, "remote", "set-url", "origin", apiServer.URL+"/owner/repo.git")
+
+	cfg := &config.Config{
+		Project:   "go",
+		Git:       config.GitConfig{Push: boolPtr(false)},
+		Changelog: config.ChangelogConfig{Enabled: boolPtr(true), File: "CHANGELOG.md"},
+		Publish:   config.PublishConfig{GitHub: config.GitHubPublishConfig{Artifacts: []string{"*.zip"}}},
+	}
+	if _, err := Run(Options{Dir: dir, Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "CHANGELOG.md"))
+	if err != nil || !strings.Contains(string(data), "#42") {
+		t.Errorf("changelog = %q, err = %v, want PR #42", data, err)
+	}
+	if got := uploads.Load(); got != 1 {
+		t.Errorf("got %d uploads, want 1", got)
 	}
 }
 
