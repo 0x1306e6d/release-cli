@@ -10,10 +10,10 @@ import (
 
 // PackageNode represents a package in the monorepo tree.
 type PackageNode struct {
-	Name      string         // Tag prefix: root uses config Name, children use relative path
-	Path      string         // Relative path from repo root (e.g., "cli", "workflow/sub")
-	Config    *config.Config // Parsed .release.yaml for this package
-	Children  []*PackageNode
+	Name     string         // Tag prefix: root uses config Name, children use relative path
+	Path     string         // Relative path from repo root (e.g., "cli", "workflow/sub")
+	Config   *config.Config // Parsed .release.yaml for this package
+	Children []*PackageNode
 }
 
 // LoadTree reads .release.yaml from rootDir and recursively loads all declared
